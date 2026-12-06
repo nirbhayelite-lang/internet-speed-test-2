@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linecheck</title>
+<meta name="description" content="Internet speed test drawn as an engineering survey: latency, jitter, download and upload measured against the nearest Cloudflare server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=Big+Shoulders+Display:wght@700;800&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Concept: a blueprint survey sheet. Gauge and packet-flow schematic on top, results laid out as a drafting title block, plot and revision table below. One deliberate look, so no light variant. */
+:root{
+  --bg:#0b2d73; --bg2:#08225a; --ink:#eef4ff; --muted:#93addf;
+  --line:rgba(190,215,255,.22); --strong:rgba(228,240,255,.82);
+  --grid:rgba(255,255,255,.04); --grid2:rgba(255,255,255,.085);
+  --down:#7df3ff; --up:#ffd25a; --ping:#ffffff; --bad:#ff907f;
+  --display:"Big Shoulders Display",Impact,"Arial Narrow",sans-serif;
+  --mono:"B612 Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background-color:var(--bg);
+  background-image:
+    linear-gradient(var(--grid) 1px,transparent 1px), linear-gradient(90deg,var(--grid) 1px,transparent 1px),
+    linear-gradient(var(--grid2) 1px,transparent 1px), linear-gradient(90deg,var(--grid2) 1px,transparent 1px);
+  background-size:20px 20px,20px 20px,100px 100px,100px 100px;
+  color:var(--ink); font:400 15px/1.55 var(--body); min-height:100vh; -webkit-font-smoothing:antialiased;
+}
+.wrap{
+  max-width:1120px; margin:0 auto;
+  padding-inline:max(14px,env(safe-area-inset-left,0px)) max(14px,env(safe-area-inset-right,0px));
+  padding-block:18px 48px;
+}
+.sheet{position:relative; border:1px solid var(--strong); background:rgba(8,34,90,.62); padding:22px}
+.sheet::before{content:""; position:absolute; inset:5px; border:1px solid var(--line); pointer-events:none}
+.sheet > *{position:relative}
+.hero{--phase:var(--down)}
+.hero[data-phase="up"]{--phase:var(--up)}
+.hero[data-phase="ping"]{--phase:var(--ping)}
+
+/* title strip */
+.strip{display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; padding-bottom:14px; border-bottom:1px solid var(--strong)}
+.brand{display:flex; align-items:center; gap:12px}
+.brand svg{width:34px; height:34px; flex:none}
+.brand h1{margin:0; font:800 30px/1 var(--display); letter-spacing:.06em; text-transform:uppercase}
+.brand p{margin:3px 0 0; font:400 10.5px/1.2 var(--mono); letter-spacing:.16em; color:var(--muted); text-transform:uppercase}
+.meta{font:400 11px/1.6 var(--mono); letter-spacing:.08em; color:var(--muted); text-align:right; text-transform:uppercase}
+.meta b{color:var(--ink); font-weight:700}
+
+.fig{display:flex; align-items:center; gap:12px; font:700 11px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); margin-bottom:12px}
+.fig::after{content:""; flex:1; height:1px; background:var(--line)}
+
+/* stage */
+.stage{display:grid; grid-template-columns:minmax(0,5fr) minmax(0,6fr); gap:30px; padding-block:22px 24px; align-items:start}
+@media (max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+.dial{width:100%; max-width:440px; margin-inline:auto}
+.dial svg{display:block; width:100%; height:auto; overflow:visible}
+.sp-ring{fill:none; stroke:var(--line); stroke-dasharray:2 5}
+.sp-track{stroke:rgba(190,215,255,.16)}
+.sp-val{stroke:var(--phase)}
+.sp-tick{stroke:var(--strong)}
+.sp-lbl{fill:var(--muted); font:400 10px var(--mono)}
+.sp-needle{fill:var(--ink)}
+.sp-hub{fill:var(--bg2); stroke:var(--phase); stroke-width:3}
+.sp-num{fill:var(--ink); font:800 64px var(--display); letter-spacing:.01em; font-variant-numeric:tabular-nums}
+.sp-unit{fill:var(--muted); font:400 11px var(--mono); letter-spacing:.2em; text-transform:uppercase}
+
+canvas{display:block; width:100%}
+#flow{height:210px; border:1px solid var(--line); background:rgba(8,34,90,.7)}
+@media (max-width:520px){#flow{height:180px}}
+.prog{position:relative; height:10px; margin-top:12px; border:1px solid var(--strong)}
+.prog i{position:absolute; inset:0 auto 0 0; width:0; background:var(--phase)}
+.prog::after{content:""; position:absolute; inset:0; background:repeating-linear-gradient(90deg,transparent 0 9px,rgba(8,34,90,.75) 9px 10px)}
+.noteline{display:flex; gap:12px; margin-top:12px; min-height:48px; font:400 12.5px/1.55 var(--mono); color:var(--muted)}
+.noteline b{color:var(--phase); font-weight:700; letter-spacing:.12em; flex:none}
+.noteline.err span{color:var(--bad)}
+.actions{display:flex; gap:12px; flex-wrap:wrap; margin-top:10px}
+button{font:700 14px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase; cursor:pointer; color:var(--ink); background:transparent; border:2px solid var(--strong); padding:16px 26px; border-radius:0}
+button:hover{background:var(--ink); color:var(--bg2)}
+button:focus-visible{outline:2px solid var(--up); outline-offset:3px}
+button[hidden]{display:none}
+.run{min-width:220px; display:flex; align-items:center; justify-content:center; gap:10px}
+.run .cur{display:inline-block; width:9px; height:15px; background:currentColor}
+@media (prefers-reduced-motion:no-preference){.run.idle .cur{animation:blink 1.1s steps(1) infinite} @keyframes blink{50%{opacity:0}}}
+.stop{border-color:var(--bad); color:var(--bad)}
+.stop:hover{background:var(--bad); color:var(--bg2)}
+@media (max-width:480px){.actions button{flex:1}}
+
+/* title block */
+.tblock{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--strong)}
+@media (max-width:760px){.tblock{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cell{background:var(--bg2); padding:10px 14px 12px; min-width:0; --pc:var(--ink)}
+.c-down{--pc:var(--down)} .c-up{--pc:var(--up)} .c-ping{--pc:var(--ping)}
+.cell[data-state="active"]{box-shadow:inset 0 0 0 2px var(--pc)}
+.cap{display:block; font:400 9.5px/1.3 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--muted); margin-bottom:6px}
+.cell[data-state="active"] .cap{color:var(--pc)}
+.val{font:800 48px/1 var(--display); letter-spacing:.01em; font-variant-numeric:tabular-nums}
+.val small{font:400 11px var(--mono); color:var(--muted); letter-spacing:.1em; margin-left:6px; text-transform:uppercase}
+.val.m{font-size:28px}
+.val.t{font:400 12.5px/1.45 var(--mono); letter-spacing:.02em; overflow-wrap:anywhere}
+.c-down .val.big{color:var(--down)} .c-up .val.big{color:var(--up)}
+.val{overflow-wrap:anywhere; min-width:0}
+@media (max-width:760px){
+  .val{font-size:40px} .val.m{font-size:22px} .val.t{font-size:12px}
+  .cell{padding:10px 12px 12px}
+}
+
+/* lower */
+.lower{display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:30px; padding-top:26px}
+@media (max-width:860px){.lower{grid-template-columns:minmax(0,1fr)}}
+#trace{height:190px}
+.legend{display:flex; gap:18px; margin-top:10px; font:400 10.5px/1 var(--mono); letter-spacing:.1em; color:var(--muted); text-transform:uppercase}
+.legend span{display:flex; align-items:center; gap:8px}
+.legend i{width:22px; height:0; border-top:3px solid}
+.mini{padding:8px 12px; font-size:10.5px; border-width:1px; letter-spacing:.12em}
+.scroll{overflow-x:auto}
+table{width:100%; border-collapse:collapse; font:400 12.5px var(--mono); font-variant-numeric:tabular-nums}
+th{font-weight:400; color:var(--muted); text-align:right; padding:0 0 8px; font-size:10px; letter-spacing:.14em; text-transform:uppercase; white-space:nowrap}
+td{padding:8px 0; border-top:1px dashed var(--line); text-align:right; white-space:nowrap}
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2){text-align:left}
+td:first-child{color:var(--muted); padding-right:12px} td:nth-child(2){padding-right:12px}
+.none{margin:0; color:var(--muted); font:400 12.5px var(--mono)}
+.figrow{display:flex; align-items:center; gap:12px}
+.figrow .fig{flex:1; margin-bottom:12px}
+
+.foot{margin:22px 0 0; font-size:12.5px; line-height:1.65; color:var(--muted); max-width:84ch}
+.foot b{color:var(--ink); font-weight:500}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<main class="sheet hero" id="hero" data-phase="down">
+
+  <div class="strip">
+    <div class="brand">
+      <svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <circle cx="17" cy="17" r="13"/><path d="M17 1v6M17 27v6M1 17h6M27 17h6" stroke-linecap="square"/>
+        <path d="M8 18h4l2-5 4 9 2-4h6" stroke="#7df3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div><h1>Linecheck</h1><p>Network throughput survey</p></div>
+    </div>
+    <div class="meta">Sheet 1 of 1<br>Survey no. <b id="hNo">0001</b> · <b id="hDate">–</b></div>
+  </div>
+
+  <div class="stage">
+    <section aria-label="Throughput indicator">
+      <div class="fig">Fig. 1 · Indicator</div>
+      <div class="dial">
+        <svg viewBox="0 0 320 278" role="img" aria-label="Speedometer">
+          <circle class="sp-ring" cx="160" cy="150" r="88"/>
+          <path id="gTrack" class="sp-track" fill="none" stroke-width="8" pathLength="100"/>
+          <path id="gValue" class="sp-val" fill="none" stroke-width="8" pathLength="100" stroke-dasharray="0 100"/>
+          <g id="gTicks"></g>
+          <g id="gNeedle">
+            <path class="sp-needle" d="M-24 -2.6 L84 0 L-24 2.6 Z"/>
+            <circle class="sp-hub" r="10"/>
+          </g>
+          <text id="gNum" class="sp-num" x="160" y="246" text-anchor="middle">0</text>
+          <text id="gUnit" class="sp-unit" x="160" y="269" text-anchor="middle">Mbps</text>
+        </svg>
+      </div>
+    </section>
+
+    <section aria-label="Test controls">
+      <div class="fig">Fig. 2 · Packet flow</div>
+      <canvas id="flow" role="img" aria-label="Animated packets moving between the server and you, faster as your speed rises"></canvas>
+      <div class="prog" aria-hidden="true"><i id="prog"></i></div>
+      <div class="noteline" id="noteline"><b>NOTE</b><span id="status" role="status">Press run to survey your connection.</span></div>
+      <div class="actions">
+        <button class="run idle" id="start"><span id="startLabel">Run survey</span><span class="cur" aria-hidden="true"></span></button>
+        <button class="stop" id="stop" hidden>Abort</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="tblock" aria-label="Results">
+    <div class="cell c-down" id="cardDown"><span class="cap">Download</span><div class="val big" id="rDown">–<small>Mbps</small></div></div>
+    <div class="cell c-up" id="cardUp"><span class="cap">Upload</span><div class="val big" id="rUp">–<small>Mbps</small></div></div>
+    <div class="cell c-ping" id="cardPing"><span class="cap">Latency</span><div class="val big" id="rPing">–<small>ms</small></div></div>
+    <div class="cell"><span class="cap">Jitter</span><div class="val big" id="rJit">–<small>ms</small></div></div>
+
+    <div class="cell"><span class="cap">Peak download</span><div class="val m" id="rDownPeak">–<small>Mbps</small></div></div>
+    <div class="cell"><span class="cap">Peak upload</span><div class="val m" id="rUpPeak">–<small>Mbps</small></div></div>
+    <div class="cell"><span class="cap">Latency under load ↓ / ↑</span><div class="val m"><span id="rLd">–</span> / <span id="rLu">–</span><small>ms</small></div></div>
+    <div class="cell"><span class="cap">Rating</span><div class="val m" id="rRating">–</div></div>
+
+    <div class="cell"><span class="cap">Survey no.</span><div class="val t" id="rNo">0001</div></div>
+    <div class="cell"><span class="cap">Date</span><div class="val t" id="rDate">–</div></div>
+    <div class="cell"><span class="cap">Server</span><div class="val t" id="rServer">Locating…</div></div>
+    <div class="cell"><span class="cap">Route</span><div class="val t" id="rIsp">–</div></div>
+  </div>
+
+  <div class="lower">
+    <section>
+      <div class="fig">Fig. 3 · Throughput over time</div>
+      <canvas id="trace" role="img" aria-label="Throughput over time"></canvas>
+      <div class="legend"><span><i style="border-color:var(--down)"></i>Download</span><span><i style="border-color:var(--up)"></i>Upload</span></div>
+    </section>
+    <section>
+      <div class="figrow"><div class="fig">Revisions</div><button class="mini" id="copy">Copy last</button></div>
+      <div id="histBody"></div>
+    </section>
+  </div>
+
+  <p class="foot">
+    <b>Method.</b> Latency is the median of 20 round trips to the nearest Cloudflare edge server, and jitter is the mean change between them.
+    Download and upload each run for several seconds over parallel connections; the first 1.5 seconds are skipped so TCP ramp-up does not drag the average down.
+    Speeds are in megabits per second (1 Mbps = 1,000,000 bits/s). The result describes your path to that server, so a VPN, busy Wi-Fi or other devices on your line will change it.
+  </p>
+</main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var BASE = "https://speed.cloudflare.com";
+  var CFG = {
+    pingSamples: 20,
+    down: { ms: 10000, streams: 6, chunk: 25000000 },
+    up:   { ms: 8000,  streams: 4, chunk: 8000000 },
+    warmMs: 1500
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- helpers ---------- */
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function rnd() { return Math.random().toString(36).slice(2); }
+  function median(a) {
+    if (!a.length) return NaN;
+    var s = a.slice().sort(function (x, y) { return x - y; }), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function fmtSpeed(v) {
+    if (!isFinite(v)) return "–";
+    return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  }
+  function fmtMs(v) { return isFinite(v) ? (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " ms" : "–"; }
+  function fmtN(v) { return isFinite(v) ? (v >= 100 ? v.toFixed(0) : v.toFixed(1)) : "–"; }
+  function pad4(n) { return String(n).padStart(4, "0"); }
+  function dateStr(d) { return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).toUpperCase(); }
+  function setProg(f) { $("prog").style.width = (Math.max(0, Math.min(1, f)) * 100).toFixed(1) + "%"; }
+
+  var cs = getComputedStyle(document.documentElement);
+  var COL = {};
+  ["--ink", "--muted", "--line", "--strong", "--bg2", "--down", "--up", "--ping", "--mono"].forEach(function (k) {
+    COL[k.slice(2)] = cs.getPropertyValue(k).trim();
+  });
+  function phaseColor(p) { return p === "down" ? COL.down : p === "up" ? COL.up : COL.ping; }
+
+  /* ---------- gauge ---------- */
+  var MAXV = 1000, CX = 160, CY = 150, R = 110, A0 = 150, SWEEP = 240;
+  function pos(v) { return Math.min(1, Math.log10(1 + Math.max(0, v)) / Math.log10(1 + MAXV)); }
+  function polar(r, deg) {
+    var a = deg * Math.PI / 180;
+    return [CX + r * Math.cos(a), CY + r * Math.sin(a)];
+  }
+  (function drawGauge() {
+    var s = polar(R, A0), e = polar(R, A0 + SWEEP);
+    var d = "M" + s[0].toFixed(2) + " " + s[1].toFixed(2) + " A" + R + " " + R + " 0 1 1 " + e[0].toFixed(2) + " " + e[1].toFixed(2);
+    $("gTrack").setAttribute("d", d);
+    $("gValue").setAttribute("d", d);
+    var majors = [0, 5, 10, 25, 50, 100, 250, 500, 1000];
+    var minors = [1, 2, 3, 4, 7.5, 15, 20, 30, 40, 75, 150, 200, 300, 400, 750];
+    var out = "";
+    minors.forEach(function (v) {
+      var a = A0 + SWEEP * pos(v), p1 = polar(R + 10, a), p2 = polar(R + 15, a);
+      out += '<line class="sp-tick" stroke-width="1" x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '"/>';
+    });
+    majors.forEach(function (v) {
+      var a = A0 + SWEEP * pos(v), p1 = polar(R + 10, a), p2 = polar(R + 21, a), pl = polar(R + 34, a);
+      out += '<line class="sp-tick" stroke-width="1.6" x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '"/>';
+      out += '<text class="sp-lbl" x="' + pl[0].toFixed(1) + '" y="' + (pl[1] + 3.5).toFixed(1) + '" text-anchor="middle">' + v + "</text>";
+    });
+    $("gTicks").innerHTML = out;
+  })();
+
+  var shown = 0, target = 0, raf = 0, curPhase = "idle";
+  function setGauge(v) { target = v; if (!raf) raf = requestAnimationFrame(tick); }
+  function tick() {
+    raf = 0;
+    shown = reduceMotion ? target : shown + (target - shown) * 0.16;
+    if (Math.abs(target - shown) < 0.005) shown = target;
+    $("gValue").setAttribute("stroke-dasharray", (pos(shown) * 100).toFixed(2) + " 100");
+    $("gNeedle").setAttribute("transform", "translate(" + CX + " " + CY + ") rotate(" + (A0 + SWEEP * pos(shown)).toFixed(2) + ")");
+    $("gNum").textContent = shown >= 100 ? shown.toFixed(0) : shown >= 10 ? shown.toFixed(1) : shown.toFixed(2);
+    if (shown !== target) raf = requestAnimationFrame(tick);
+  }
+  function setPhase(p) {
+    curPhase = p;
+    $("hero").dataset.phase = p === "done" || p === "idle" ? "down" : p;
+    var order = ["ping", "down", "up"];
+    order.forEach(function (k) {
+      var card = $({ ping: "cardPing", down: "cardDown", up: "cardUp" }[k]);
+      card.dataset.state = p === k ? "active" : "";
+    });
+  }
+  function status(msg, isErr) {
+    $("status").textContent = msg;
+    $("noteline").classList.toggle("err", !!isErr);
+  }
+
+  /* ---------- packet flow schematic ---------- */
+  var flow = $("flow"), fctx = flow.getContext("2d");
+  var lanes = { down: { dir: 1, pk: [] }, up: { dir: -1, pk: [] } };
+  var pulses = [], lastT = 0;
+  function firePulse() { if (!reduceMotion) pulses.push({ lane: "up", x: null }); }
+
+  function flowFrame(t) {
+    requestAnimationFrame(flowFrame);
+    var dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 0; lastT = t;
+    var dpr = window.devicePixelRatio || 1, w = flow.clientWidth, h = flow.clientHeight;
+    if (!w || !h) return;
+    if (flow.width !== Math.round(w * dpr) || flow.height !== Math.round(h * dpr)) {
+      flow.width = Math.round(w * dpr); flow.height = Math.round(h * dpr);
+    }
+    var c = fctx;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+
+    var nodeW = 56, x0 = nodeW + 16, x1 = w - nodeW - 16;
+    var laneH = Math.min(36, h * 0.17), yD = h * 0.32, yU = h * 0.70;
+    var yc = { down: yD, up: yU };
+    var pw = 16;
+    c.font = "10px " + COL.mono;
+    c.textBaseline = "middle";
+
+    // nodes
+    [["SERVER", 0], ["YOU", w - nodeW]].forEach(function (n) {
+      c.fillStyle = COL.bg2; c.strokeStyle = COL.strong; c.lineWidth = 1;
+      c.fillRect(n[1] + .5, 14.5, nodeW, h - 29); c.strokeRect(n[1] + .5, 14.5, nodeW, h - 29);
+      c.fillStyle = COL.ink; c.textAlign = "center";
+      c.fillText(n[0], n[1] + nodeW / 2, h / 2);
+    });
+
+    var running = curPhase === "ping" || curPhase === "down" || curPhase === "up";
+    ["down", "up"].forEach(function (name) {
+      var L = lanes[name], y = yc[name], top = y - laneH / 2;
+      var active = curPhase === name;
+      var col = active ? phaseColor(name) : COL.ink;
+      var p = active ? pos(shown) : 0;
+      var v, g, alpha;
+      if (active) { v = 40 + 700 * p; g = 74 - 50 * p; alpha = 1; }
+      else if (running) { v = 14; g = 90; alpha = 0.16; }
+      else { v = 24; g = 90; alpha = 0.3; }
+      if (reduceMotion) v = 0;
+
+      // lane
+      c.strokeStyle = COL.strong; c.globalAlpha = active ? 1 : 0.55; c.lineWidth = 1;
+      c.strokeRect(x0 + .5, top + .5, x1 - x0, laneH);
+      c.beginPath(); c.moveTo(nodeW + 1, y); c.lineTo(x0, y); c.moveTo(x1, y); c.lineTo(w - nodeW - 1, y); c.stroke();
+      c.setLineDash([3, 5]); c.globalAlpha = 0.28; c.beginPath(); c.moveTo(x0, y + .5); c.lineTo(x1, y + .5); c.stroke(); c.setLineDash([]);
+      c.globalAlpha = 1;
+      c.fillStyle = active ? col : COL.muted; c.textAlign = "left";
+      c.fillText(name === "down" ? "▶ DOWNSTREAM   SERVER → YOU" : "◀ UPSTREAM   YOU → SERVER", x0, top - 9);
+
+      // packets (clipped to the lane)
+      c.save(); c.beginPath(); c.rect(x0 + 1, top + 1, x1 - x0 - 1, laneH - 1); c.clip();
+      c.fillStyle = col; c.globalAlpha = alpha;
+      var ph = laneH - 12;
+      if (reduceMotion) {
+        for (var sx = x0 + 6; sx < x1; sx += pw + g) c.fillRect(sx, y - ph / 2, pw, ph);
+      } else {
+        var xe = L.dir > 0 ? x0 - pw : x1;
+        var last = L.pk.length ? L.pk[L.pk.length - 1] : null;
+        if (last === null || (L.dir > 0 ? last >= xe + pw + g : last <= xe - pw - g)) L.pk.push(xe);
+        for (var i = L.pk.length - 1; i >= 0; i--) {
+          L.pk[i] += L.dir * v * dt;
+          if (L.dir > 0 ? L.pk[i] > x1 : L.pk[i] < x0 - pw) { L.pk.splice(i, 1); continue; }
+          c.fillRect(L.pk[i], y - ph / 2, pw, ph);
+        }
+      }
+      c.restore(); c.globalAlpha = 1;
+    });
+
+    // latency pulses: up to the server and back
+    for (var k = pulses.length - 1; k >= 0; k--) {
+      var P = pulses[k];
+      if (P.x === null) P.x = x1;
+      var dir = P.lane === "up" ? -1 : 1, spd = 1100;
+      P.x += dir * spd * dt;
+      if (P.lane === "up" && P.x <= x0) { P.lane = "down"; P.x = x0; }
+      else if (P.lane === "down" && P.x >= x1) { pulses.splice(k, 1); continue; }
+      var py = yc[P.lane], gr = c.createLinearGradient(P.x - dir * 46, 0, P.x, 0);
+      gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(1, "rgba(255,255,255,.9)");
+      c.strokeStyle = gr; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(P.x - dir * 46, py); c.lineTo(P.x, py); c.stroke();
+      c.fillStyle = COL.ping; c.beginPath(); c.arc(P.x, py, 5, 0, 6.2832); c.fill();
+    }
+  }
+  requestAnimationFrame(flowFrame);
+
+  /* ---------- plot ---------- */
+  var series = [];
+  var canvas = $("trace"), ctx = canvas.getContext("2d");
+  function niceMax(v) {
+    var p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p;
+    var n = f <= 1 ? 1 : f <= 2 ? 2 : f <= 3 ? 3 : f <= 5 ? 5 : 10;
+    return n * p;
+  }
+  function drawTrace() {
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    var padL = 42, padB = 20, padT = 8, padR = 8;
+    var pw = w - padL - padR, ph = h - padT - padB;
+    var max = 10;
+    series.forEach(function (s) { if (s.v > max) max = s.v; });
+    max = niceMax(max * 1.1);
+    ctx.font = "10px " + COL.mono;
+    ctx.strokeStyle = COL.line; ctx.fillStyle = COL.muted; ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    for (var i = 0; i <= 4; i++) {
+      var y = padT + ph - ph * i / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y + .5); ctx.lineTo(w - padR, y + .5); ctx.stroke();
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      ctx.fillText(String(Math.round(max * i / 4)), padL - 8, y);
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = COL.strong;
+    ctx.beginPath(); ctx.moveTo(padL + .5, padT); ctx.lineTo(padL + .5, padT + ph + .5); ctx.lineTo(w - padR, padT + ph + .5); ctx.stroke();
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    ctx.fillText("MBPS", padL, h - 4);
+    ctx.textAlign = "right"; ctx.fillText("TIME →", w - padR, h - 4);
+    if (series.length < 2) return;
+    var n = Math.max((CFG.down.ms + CFG.up.ms) / 100, series.length);
+    ["down", "up"].forEach(function (name) {
+      var idx = [];
+      series.forEach(function (s, i2) { if (s.phase === name) idx.push(i2); });
+      if (idx.length < 2) return;
+      var color = phaseColor(name);
+      ctx.beginPath();
+      idx.forEach(function (i2, k2) {
+        var x = padL + pw * i2 / (n - 1), yy = padT + ph - ph * Math.min(series[i2].v / max, 1);
+        k2 ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy);
+      });
+      ctx.strokeStyle = color; ctx.lineWidth = 2.2; ctx.lineJoin = "miter"; ctx.stroke();
+      var last = idx[idx.length - 1];
+      var lx = padL + pw * last / (n - 1), ly = padT + ph - ph * Math.min(series[last].v / max, 1);
+      ctx.fillStyle = color; ctx.fillRect(lx - 4, ly - 4, 8, 8);
+    });
+  }
+  window.addEventListener("resize", drawTrace);
+
+  /* ---------- measurement ---------- */
+  var run = null; // { aborted }
+  function checkAbort() { if (run && run.aborted) throw new Error("__aborted__"); }
+
+  async function pingOnce() {
+    var url = BASE + "/__down?bytes=0&r=" + rnd();
+    var t0 = performance.now();
+    var res = await fetch(url, { cache: "no-store" });
+    await res.arrayBuffer();
+    var ms = performance.now() - t0;
+    try {
+      var e = performance.getEntriesByName(url).pop();
+      if (e && e.requestStart > 0 && e.responseStart > e.requestStart) ms = e.responseStart - e.requestStart;
+    } catch (_) {}
+    return ms;
+  }
+
+  async function measureLatency() {
+    var samples = [];
+    try { performance.setResourceTimingBufferSize(1000); } catch (_) {}
+    for (var i = 0; i < CFG.pingSamples + 1; i++) {
+      checkAbort();
+      if (i > 0) firePulse();
+      var ms = await pingOnce();
+      setProg(i / CFG.pingSamples);
+      if (i === 0) { await sleep(60); continue; } // first request pays for DNS, TCP and TLS
+      samples.push(ms);
+      setGauge(median(samples));
+      $("rPing").firstChild.nodeValue = fmtSpeed(median(samples));
+      await sleep(60);
+    }
+    try { performance.clearResourceTimings(); } catch (_) {}
+    var jit = 0;
+    for (var j = 1; j < samples.length; j++) jit += Math.abs(samples[j] - samples[j - 1]);
+    jit = samples.length > 1 ? jit / (samples.length - 1) : 0;
+    return { ping: median(samples), jitter: jit };
+  }
+
+  function loadedPinger() {
+    var samples = [], on = true;
+    (async function () {
+      while (on) {
+        var t = performance.now();
+        try {
+          var r = await fetch(BASE + "/__down?bytes=0&r=" + rnd(), { cache: "no-store" });
+          await r.arrayBuffer();
+          samples.push(performance.now() - t);
+        } catch (_) {}
+        await sleep(350);
+      }
+    })();
+    return { stop: function () { on = false; return median(samples); } };
+  }
+
+  /* Shared driver: `counter()` returns total bytes moved so far. */
+  async function timedPhase(phase, ms, startWorkers, counter) {
+    var t0 = performance.now(), hist = [], warmBytes = null, warmT = null, peak = 0;
+    var pinger = loadedPinger();
+    var ctl = startWorkers();
+    var snap = { b: 0, t: t0 };
+    setProg(0);
+    await new Promise(function (resolve) {
+      var iv = setInterval(function () {
+        var now = performance.now(), b = counter();
+        if (run.aborted) { clearInterval(iv); resolve(); return; }
+        hist.push({ t: now, b: b });
+        while (hist.length > 2 && now - hist[0].t > 1200) hist.shift();
+        var first = hist[0], span = now - first.t;
+        setProg((now - t0) / ms);
+        if (span >= 300) {
+          var rate = (b - first.b) * 8 / span / 1000; // bits per ms -> Mbps
+          setGauge(rate);
+          series.push({ phase: phase, v: rate });
+          if (now - t0 > CFG.warmMs && rate > peak) peak = rate;
+          drawTrace();
+          $(phase === "down" ? "rDown" : "rUp").firstChild.nodeValue = fmtSpeed(rate);
+        }
+        if (warmBytes === null && now - t0 >= CFG.warmMs) { warmBytes = b; warmT = now; }
+        if (now - t0 >= ms) {
+          snap = { b: b, t: now };
+          clearInterval(iv); resolve();
+        }
+      }, 100);
+    });
+    ctl.stop();
+    var loaded = pinger.stop();
+    checkAbort();
+    if (warmBytes === null || snap.t <= warmT || !(snap.b > 0)) throw new Error("No data received from the speed server.");
+    var mbps = (snap.b - warmBytes) * 8 / (snap.t - warmT) / 1000;
+    return { mbps: mbps, peak: Math.max(peak, mbps), loaded: loaded };
+  }
+
+  function measureDownload() {
+    var bytes = 0;
+    return timedPhase("down", CFG.down.ms, function () {
+      var ctrl = new AbortController();
+      async function worker() {
+        while (!ctrl.signal.aborted) {
+          try {
+            var res = await fetch(BASE + "/__down?bytes=" + CFG.down.chunk + "&r=" + rnd(), { signal: ctrl.signal, cache: "no-store" });
+            var reader = res.body.getReader();
+            for (;;) {
+              var chunk = await reader.read();
+              if (chunk.done) break;
+              bytes += chunk.value.length;
+            }
+          } catch (e) {
+            if (ctrl.signal.aborted) return;
+            await sleep(250);
+          }
+        }
+      }
+      for (var i = 0; i < CFG.down.streams; i++) worker();
+      return { stop: function () { ctrl.abort(); } };
+    }, function () { return bytes; });
+  }
+
+  function makePayload(size) {
+    var buf = new Uint8Array(size);
+    for (var i = 0; i < size; i += 65536) crypto.getRandomValues(buf.subarray(i, Math.min(i + 65536, size)));
+    return new Blob([buf]);
+  }
+
+  function measureUpload() {
+    var bytes = 0, payload = makePayload(CFG.up.chunk);
+    return timedPhase("up", CFG.up.ms, function () {
+      var stopped = false, xhrs = [];
+      function worker() {
+        if (stopped) return;
+        var xhr = new XMLHttpRequest(), last = 0;
+        xhrs.push(xhr);
+        xhr.open("POST", BASE + "/__up?r=" + rnd(), true);
+        xhr.upload.onprogress = function (e) { bytes += e.loaded - last; last = e.loaded; };
+        xhr.onload = function () {
+          if (last < payload.size) bytes += payload.size - last; // some browsers skip the final progress event
+          if (!stopped) setTimeout(worker, 0);
+        };
+        xhr.onerror = function () { if (!stopped) setTimeout(worker, 250); };
+        xhr.send(payload);
+      }
+      for (var i = 0; i < CFG.up.streams; i++) worker();
+      return { stop: function () { stopped = true; xhrs.forEach(function (x) { try { x.abort(); } catch (_) {} }); } };
+    }, function () { return bytes; });
+  }
+
+  async function loadServerInfo() {
+    try {
+      var r = await fetch(BASE + "/meta", { cache: "no-store" });
+      var m = await r.json();
+      var place = [m.city, m.country].filter(Boolean).join(", ");
+      $("rServer").textContent = "Cloudflare " + (m.colo || "edge") + (place ? " · " + place : "");
+      $("rIsp").textContent = [m.asOrganization, m.clientIp].filter(Boolean).join(" · ") || "–";
+    } catch (_) {
+      $("rServer").textContent = "Cloudflare edge";
+      $("rIsp").textContent = "–";
+    }
+  }
+
+  /* ---------- revisions ---------- */
+  var KEY = "linecheck.history";
+  function loadHist() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (_) { return []; } }
+  function nextNo() { var h = loadHist(); return (h.length && h[0].no ? h[0].no : h.length) + 1; }
+  function saveHist(r) {
+    try {
+      var h = loadHist(); h.unshift(r);
+      localStorage.setItem(KEY, JSON.stringify(h.slice(0, 6)));
+    } catch (_) {}
+    renderHist();
+  }
+  function renderHist() {
+    var h = loadHist(), el = $("histBody");
+    $("copy").hidden = !h.length;
+    if (!h.length) { el.innerHTML = '<p class="none">No surveys on file yet.</p>'; return; }
+    var rows = h.map(function (r) {
+      return "<tr><td>" + pad4(r.no || 0) + "</td><td>" + dateStr(new Date(r.ts)).slice(0, 6) + "</td><td>" + fmtSpeed(r.down) + "</td><td>" + fmtSpeed(r.up) + "</td><td>" + fmtN(r.ping) + "</td></tr>";
+    }).join("");
+    el.innerHTML = '<div class="scroll"><table><thead><tr><th>No.</th><th>Date</th><th>Down</th><th>Up</th><th>Ping</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  }
+  $("copy").addEventListener("click", function () {
+    var r = loadHist()[0], btn = this;
+    if (!r) return;
+    var text = "Download " + fmtSpeed(r.down) + " Mbps · Upload " + fmtSpeed(r.up) + " Mbps · Ping " + (isFinite(r.ping) ? r.ping.toFixed(0) : "–") + " ms · " + new Date(r.ts).toLocaleString();
+    function flash(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = "Copy last"; }, 1800); }
+    try { navigator.clipboard.writeText(text).then(function () { flash("Copied"); }, function () { flash("Copy failed"); }); }
+    catch (_) { flash("Copy failed"); }
+  });
+
+  function rating(d, u, p) {
+    if (d >= 100 && u >= 20 && p < 40) return "EXCELLENT";
+    if (d >= 25 && u >= 5 && p < 80) return "GOOD";
+    if (d >= 5) return "FAIR";
+    return "SLOW";
+  }
+  var NOTES = {
+    EXCELLENT: "Handles 4K streaming, large downloads, cloud gaming and several video calls at once.",
+    GOOD: "Fine for HD streaming, video calls and everyday browsing on a few devices.",
+    FAIR: "Browsing and standard-definition video work; heavy use by several devices may feel slow.",
+    SLOW: "Expect buffering, slow page loads and unstable video calls."
+  };
+
+  /* ---------- orchestration ---------- */
+  function stamp() {
+    var no = pad4(nextNo());
+    $("hNo").textContent = no; $("rNo").textContent = no;
+    var ds = dateStr(new Date());
+    $("hDate").textContent = ds; $("rDate").textContent = ds;
+  }
+  function reset() {
+    series = []; drawTrace(); setProg(0); pulses = [];
+    ["rDown", "rUp", "rPing", "rJit", "rDownPeak", "rUpPeak"].forEach(function (id) { $(id).firstChild.nodeValue = "–"; });
+    ["rLd", "rLu", "rRating"].forEach(function (id) { $(id).textContent = "–"; });
+    shown = 0; setGauge(0); stamp();
+  }
+
+  async function start() {
+    if (run) return;
+    run = { aborted: false };
+    $("start").hidden = true; $("stop").hidden = false;
+    reset();
+    var result = { ts: Date.now(), no: nextNo() };
+    try {
+      setPhase("ping"); $("gUnit").textContent = "ms"; status("Measuring round-trip latency to the server…");
+      var lat = await measureLatency();
+      result.ping = lat.ping; result.jitter = lat.jitter;
+      $("rPing").firstChild.nodeValue = fmtSpeed(lat.ping);
+      $("rJit").firstChild.nodeValue = fmtSpeed(lat.jitter);
+
+      setPhase("down"); $("gUnit").textContent = "Mbps"; shown = 0; setGauge(0);
+      status("Measuring download over " + CFG.down.streams + " parallel connections…");
+      var d = await measureDownload();
+      result.down = d.mbps;
+      $("rDown").firstChild.nodeValue = fmtSpeed(d.mbps);
+      $("rDownPeak").firstChild.nodeValue = fmtSpeed(d.peak);
+      $("rLd").textContent = fmtN(d.loaded);
+      setGauge(d.mbps);
+
+      setPhase("up"); shown = 0; setGauge(0);
+      status("Measuring upload over " + CFG.up.streams + " parallel connections…");
+      var u = await measureUpload();
+      result.up = u.mbps;
+      $("rUp").firstChild.nodeValue = fmtSpeed(u.mbps);
+      $("rUpPeak").firstChild.nodeValue = fmtSpeed(u.peak);
+      $("rLu").textContent = fmtN(u.loaded);
+
+      setPhase("done"); setProg(1); setGauge(d.mbps);
+      var rt = rating(d.mbps, u.mbps, lat.ping);
+      $("rRating").textContent = rt;
+      status("Survey complete. " + NOTES[rt]);
+      saveHist(result);
+      stamp();
+    } catch (e) {
+      setPhase("idle"); setProg(0); setGauge(0);
+      if (e && e.message === "__aborted__") status("Survey aborted.");
+      else status((e && e.message && e.message.indexOf("No data") === 0 ? e.message : "Could not reach the speed server.") + " Check your connection, VPN or ad blocker and run it again.", true);
+    } finally {
+      run = null;
+      $("start").hidden = false; $("stop").hidden = true;
+      $("startLabel").textContent = "Run again";
+      $("gUnit").textContent = "Mbps";
+    }
+  }
+
+  $("start").addEventListener("click", start);
+  $("stop").addEventListener("click", function () { if (run) run.aborted = true; });
+
+  setPhase("idle");
+  setGauge(0);
+  stamp();
+  renderHist();
+  drawTrace();
+  loadServerInfo();
+})();
+</script>
+</body>
+</html>
